@@ -12,7 +12,7 @@ Its look takes after [sysc-greet](https://github.com/Nomadcxx/sysc-greet): ASCII
 - **Fingerprint:** shows `pam_fprintd` prompts as an animated scanner. Keys you type during a scan are buffered and sent when the password prompt arrives.
 - **Themes:** all 21 registered Steelbore themes, read from the palette file. Steelbore Modern is the default. On the Linux console, Gantry loads the theme into the console's 16 palette slots, then restores the defaults on exit.
 - **Effects:** starfield, DOOM-style fire, matrix rain and plasma backgrounds; typewriter and beam effects on the banner.
-- **Screensaver:** a large clock with the date and cycling art after an idle timeout.
+- **Screensaver:** a large clock with the date and cycling art after an idle timeout. `gantry saver run` shows it on its own, outside greetd, for a desktop's idle hook or behind a screen locker such as xsecurelock.
 - **Accessible mode:** a line-by-line login with no art or animation, for Speakup and BRLTTY.
 
 ## Try it
@@ -24,10 +24,13 @@ cargo run -- --test --accessible         # linear accessible mode
 cargo run -- session list --json        # non-interactive session list
 cargo run -- user list --fields name,uid # users, only these fields
 cargo run -- describe                    # capability manifest for agents
+cargo run -- saver run --effect plasma   # the screensaver alone; any key, click or mouse move ends it
 cargo run -- schema session list         # JSON Schema for one command
 ```
 
 ## Command line
+
+`saver run` shows the screensaver full-screen until a key, a click, a mouse move or SIGTERM, which is how an idle daemon stops it (exit 143, with the terminal restored). `--effect`, `--theme`, `--fps 1-30` and `--still` (no motion; accessible mode implies it) adjust it. It refuses to start under an agent or without a terminal (exit 7).
 
 `session list`, `user list`, `schema` and `describe` follow the Spacecraft CLI Standard: text on a terminal, a JSON envelope when piped or when an agent variable (`AI_AGENT`, `AGENT`, `CI`) is set, `--format json|jsonl|csv`, `--fields`, `--print0`. Errors are one JSON line on stderr with an exit code and a runnable `hint`. Run `gantry schema` for the details, or see [SKILL.md](SKILL.md).
 
@@ -126,6 +129,7 @@ Steelbore Standard §22. Gantry draws at 30 frames a second while something move
 | Frame cost, 1080p console (240×67 cells), any effect | mean ≤ 4 ms, worst ≤ 8 ms | mean 0.3–1.1 ms, worst 2.8 ms (Fire), `cargo test --release frame_cost -- --ignored --nocapture` |
 | Idle wake-ups, still screen | ≤ 2 per second | 2 per second, by construction |
 | Idle CPU on the reference machine (ThinkPad T490s) | no visible load | confirmed on the T490s, 2026-10-21 |
+| `saver run` CPU, Gantry alone, 160×50 cells, T490s | one effect ≤ 10 % of a core | still 0 %, matrix at 15 fps 1.0 %, starfield 2.0 %, plasma 5.4 % (2.8 % at 15 fps), fire 6.8 %; 2026-12-08, the terminal's own cost excluded |
 
 ## Project Posture
 

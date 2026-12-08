@@ -31,6 +31,7 @@ manifest and `gantry schema` for JSON Schema (Draft 2020-12).
 | `gantry schema [noun [verb]]` | JSON Schema; `--format anthropic\|openai\|gemini\|mcp` wraps it as tool definitions |
 | `gantry describe` | Capability manifest, plus how this run resolved agent mode, colour and terminal protocols |
 | `gantry --test [--accessible]` | The interactive greeter against a simulated greetd |
+| `gantry saver run [--effect E] [--theme T] [--fps N] [--still]` | The screensaver full-screen until a key, click, mouse move or SIGTERM; no data |
 
 All commands are read-only and idempotent.
 
@@ -58,7 +59,7 @@ Machine-mode errors are one line on stderr:
 | 2 | `INVALID_ARGUMENT` | usage error; do not retry unchanged |
 | 3 | `NOT_FOUND` | no such command |
 | 6 | `GREETD_UNAVAILABLE` | `GREETD_SOCK` unset or refused |
-| 7 | `NOT_A_TTY` | the greeter needs a terminal on stdin |
+| 7 | `NOT_A_TTY` | an interactive command needs a terminal (or an agent is driving `saver run`) |
 | 128+N | | killed by signal N, terminal restored first |
 
 ## The greeter under an agent
@@ -66,3 +67,5 @@ Machine-mode errors are one line on stderr:
 `gantry` with no subcommand never starts the full-screen interface while an
 agent is driving: it emits a `TUI_FALLBACK` warning and runs accessible linear
 mode, which needs a terminal on stdin. To read data, use the commands above.
+`gantry saver run` has no linear form, so under an agent it refuses with
+`NOT_A_TTY` (exit 7) instead.

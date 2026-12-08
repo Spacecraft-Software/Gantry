@@ -193,6 +193,16 @@ enum Sub {
         "Maintained by Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>"
     ))]
     Describe,
+    /// The screensaver on its own, for a desktop's idle hook or a screen locker.
+    #[command(after_help = concat!(
+        "Examples:\n  gantry saver run\n  gantry saver run --effect matrix --fps 15\n\n",
+        "Gantry — https://github.com/Spacecraft-Software/Gantry\n",
+        "Maintained by Mohamed Hammad <Mohamed.Hammad@SpacecraftSoftware.org>"
+    ))]
+    Saver {
+        #[command(subcommand)]
+        verb: SaverVerb,
+    },
     /// Legacy spelling of `session list`.
     #[command(hide = true)]
     Sessions,
@@ -201,11 +211,38 @@ enum Sub {
     Users,
 }
 
-/// The only verb Gantry's nouns have.
+/// The only verb Gantry's data nouns have.
 #[derive(Debug, Clone, Copy, Subcommand)]
 enum Verb {
     /// Enumerate records.
     List,
+}
+
+/// What the screensaver can do.
+#[derive(Debug, Subcommand)]
+enum SaverVerb {
+    /// Show the screensaver full-screen until a key, a click or a mouse move.
+    Run(SaverArgs),
+}
+
+/// `saver run` options.
+#[derive(Debug, clap::Args)]
+struct SaverArgs {
+    /// Background effect: fire, matrix, starfield, plasma or none
+    /// (default: `[general] effect` in the config).
+    #[arg(long, value_name = "EFFECT")]
+    effect: Option<String>,
+    /// Theme slug (overrides config and `SPACECRAFT_THEME`).
+    #[arg(long)]
+    theme: Option<String>,
+    /// Frames per second, 1-30. Effects advance once per frame, so fewer
+    /// frames also mean slower motion, for less power.
+    #[arg(long, default_value_t = app::FPS, value_parser = clap::value_parser!(u64).range(1..=30))]
+    fps: u64,
+    /// No motion: the clock, the date and the art, redrawn twice a second.
+    /// Also chosen by accessible mode (`SPACECRAFT_A11Y=1`, the config, or its hints).
+    #[arg(long)]
+    still: bool,
 }
 
 /// Which §18.1 source decided accessible mode.
@@ -384,6 +421,22 @@ fn run(cli: &Cli, reporter: &Reporter, agent: bool, stdout_tty: bool) -> Result<
     let (cfg, cfg_warning) = Config::load(&cli.config);
     let cfg_warning: Vec<String> = cfg_warning.into_iter().collect();
 
+    if let Some(Sub::Saver {
+        verb: SaverVerb::Run(args),
+    }) = &cli.command
+    {
+        for w in &cfg_warning {
+            reporter.emit(Severity::Warn, "CONFIG_WARNING", w, None);
+        }
+        let ui = TuiSetup {
+            term: &term,
+            overrides,
+            probe_timeout: cfg.terminal.probe_timeout,
+            reporter,
+            test: false,
+        };
+        return run_saver(cli, args, agent, &cfg, &ui);
+    }
     if let Some(sub) = &cli.command {
         for w in &cfg_warning {
             reporter.emit(Severity::Warn, "CONFIG_WARNING", w, None);
@@ -606,6 +659,7 @@ fn run_subcommand(
             json_document(&doc, stdout_tty)?
         }
         Sub::Describe => json_document(&introspect::describe(report), stdout_tty)?,
+        Sub::Saver { .. } => unreachable!("`saver run` is dispatched before the data commands"),
     };
     let mut out = io::stdout().lock();
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
@@ -845,15 +899,10 @@ enum TuiEnd {
     Signal(i32),
 }
 
-/// Runs the full-screen UI.
-fn run_tui(
-    app: &mut App,
-    events: &mpsc::Receiver<auth::Event>,
-    setup: &TuiSetup<'_>,
-) -> Result<TuiEnd, AppError> {
-    let test = setup.test;
-    // SIGTERM and SIGHUP must unwind through the guards; in raw mode Ctrl-C is
-    // a key, so SIGINT only arrives from `kill`.
+/// Registers SIGTERM, SIGHUP and SIGINT so they unwind through the guards
+/// instead of killing the process mid-frame; in raw mode Ctrl-C is a key, so
+/// SIGINT only arrives from `kill`. The value is the signal number, 0 until one comes.
+fn watch_signals() -> io::Result<Arc<AtomicUsize>> {
     let signalled = Arc::new(AtomicUsize::new(0));
     for sig in [
         signal_hook::consts::SIGTERM,
@@ -863,6 +912,122 @@ fn run_tui(
         let value = usize::try_from(sig).unwrap_or(1);
         signal_hook::flag::register_usize(sig, Arc::clone(&signalled), value)?;
     }
+    Ok(signalled)
+}
+
+/// `saver run`: the greeter's screensaver with no greetd behind it, until a
+/// key, a click, a mouse move or a signal. A desktop's idle hook starts it
+/// and kills it on activity; a screen locker (xsecurelock) runs it behind
+/// its own input grab, so it never sees the password.
+fn run_saver(
+    cli: &Cli,
+    args: &SaverArgs,
+    agent: bool,
+    cfg: &Config,
+    setup: &TuiSetup<'_>,
+) -> Result<Exit, AppError> {
+    let mut cfg = cfg.clone();
+    if let Some(name) = &args.effect {
+        cfg.general.effect = name.parse().map_err(|e: fx::ParseFxError| {
+            AppError::usage(
+                output::sanitize(&format!(
+                    "{e}; choose fire, matrix, starfield, plasma or none"
+                )),
+                "gantry saver run --effect starfield",
+            )
+        })?;
+    }
+    // An agent must never be trapped in a redraw loop (CLI Standard §5), and
+    // a screensaver has no linear form to fall back to.
+    if agent {
+        return Err(AppError::new(
+            ErrorCode::NotATty,
+            "the screensaver is full-screen and does not run while an agent is driving",
+            "gantry describe",
+        ));
+    }
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(AppError::new(
+            ErrorCode::NotATty,
+            "the screensaver needs a terminal on standard input and output",
+            "gantry saver run --help",
+        ));
+    }
+    // Accessible mode means reduced motion here (§18): the same screen, still.
+    let (accessible, _source) = resolve_accessible(cli, &cfg);
+    if args.still || accessible {
+        cfg.general.animations = false;
+    }
+    let inputs = ThemeInputs::from_system(args.theme.clone(), cfg.theme.name.clone(), accessible);
+    let (keymap, _warnings) = keys::Keymap::new(&cfg.keys);
+    // No auth worker: the receiver only keeps the channel open.
+    let (commands, _commands_rx) = mpsc::channel();
+    let mut app = App::new(AppInit {
+        cfg,
+        keymap,
+        registry: Registry::embedded()?,
+        theme_inputs: inputs,
+        mode: ColorMode::detect(),
+        sessions: Vec::new(),
+        users: Vec::new(),
+        state: state::State::default(),
+        commands,
+        test_mode: false,
+        screensaver: true,
+        now: Instant::now(),
+        touches: None,
+    });
+
+    let signalled = watch_signals()?;
+    let active = termproto::negotiate(setup.term, setup.overrides, setup.probe_timeout);
+    setup
+        .reporter
+        .emit(Severity::Info, "TERM_PROTOCOLS", &active.summary(), None);
+    let mode = app.styles.mode;
+    write_palette(&app)?;
+    let (_guard, mut terminal) =
+        TuiGuard::enter(mode, &active).inspect_err(|_failed| reset_palette(mode))?;
+    // Mouse reporting passes the same gate as every other protocol, so the
+    // Linux console (TERM=linux) wakes on keys only.
+    if setup.term.gate().is_none() {
+        termproto::capture_mouse();
+    }
+    let frame = Duration::from_millis(1000 / args.fps);
+    let slow = Duration::from_millis(500);
+    let mut next = Instant::now();
+    loop {
+        let signal = signalled.load(Ordering::Relaxed);
+        if signal != 0 {
+            return Ok(Exit::Signal(i32::try_from(signal).unwrap_or(15)));
+        }
+        let now = Instant::now();
+        if now >= next {
+            let size = terminal.size()?;
+            app.on_tick(
+                now,
+                ratatui::layout::Rect::new(0, 0, size.width, size.height),
+            );
+            terminal.draw(|f| ui::draw(f, &app))?;
+            next = now + if app.is_animating() { frame } else { slow };
+        }
+        if event::poll(next.saturating_duration_since(Instant::now()))? {
+            match event::read()? {
+                TermEvent::Key(k) if k.kind == KeyEventKind::Release => {}
+                TermEvent::Key(_) | TermEvent::Mouse(_) => return Ok(Exit::Done),
+                _ => next = Instant::now(),
+            }
+        }
+    }
+}
+
+/// Runs the full-screen UI.
+fn run_tui(
+    app: &mut App,
+    events: &mpsc::Receiver<auth::Event>,
+    setup: &TuiSetup<'_>,
+) -> Result<TuiEnd, AppError> {
+    let test = setup.test;
+    let signalled = watch_signals()?;
 
     // Declared before the terminal guard, so it drops (restores) after it.
     let mut _font: Option<FontGuard> = None;

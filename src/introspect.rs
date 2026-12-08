@@ -185,6 +185,31 @@ fn catalog() -> Vec<Spec> {
             supports_json: true,
         },
         Spec {
+            words: &["saver", "run"],
+            description: "Show the screensaver full-screen until a key, a click or a mouse move; for a desktop's idle hook or a screen locker.",
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "effect": { "type": "string", "enum": ["fire", "matrix", "starfield", "plasma", "none"], "description": "Background effect; default is [general] effect in the config." },
+                    "theme": { "type": "string", "description": "Theme slug; overrides config and SPACECRAFT_THEME." },
+                    "fps": { "type": "integer", "minimum": 1, "maximum": 30, "default": crate::app::FPS, "description": "Frames per second; effects advance once per frame, so fewer frames mean slower motion and less power." },
+                    "still": { "type": "boolean", "default": false, "description": "No motion: clock, date and art only. Accessible mode implies it." }
+                }
+            }),
+            data_item: json!({ "type": "null", "description": "The screensaver is interactive and returns no data; it refuses to start under an agent." }),
+            examples: vec![
+                (
+                    "gantry saver run",
+                    "The screensaver with the configured effect and theme",
+                ),
+                (
+                    "gantry saver run --effect matrix --fps 15",
+                    "Matrix rain at half the frame rate, for less power",
+                ),
+            ],
+            supports_json: false,
+        },
+        Spec {
             words: &["schema"],
             description: "Print JSON Schema for every command, or one noun or verb.",
             parameters: json!({
@@ -447,6 +472,7 @@ mod tests {
                 "gantry",
                 "gantry session list",
                 "gantry user list",
+                "gantry saver run",
                 "gantry schema",
                 "gantry describe"
             ]
