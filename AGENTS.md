@@ -47,7 +47,7 @@ Gantry is a Rust greetd greeter (ratatui + crossterm) for Steelbore OS Bravais. 
 - The keyboard is probed once, before the alternate screen, with `CSI ? u` fenced by DA1, under `[terminal] probe_timeout` (default `PT0.2S`). Late bytes are drained. Probing uses `rustix` poll on stdin, so there is still no `unsafe`.
 - OSC 9;4 is allow-listed by terminal identity (see `TermEnv::progress_allowed`); kitty is not on the list until its first supporting version is recorded. Unknown terminals get nothing, because OSC 9 elsewhere means "desktop notification".
 - `--term-protocols=-graphics,+progress` and `SPACECRAFT_TERM_PROTOCOLS` override detection; the flag is applied after the variable. Forcing on never bypasses the gate.
-- Restore order is the reverse of setup: pop keyboard flags, clear progress, reset VT palette, leave the alternate screen and raw mode. It runs from `Drop`, the panic hook, and the SIGTERM/SIGHUP/SIGINT path (exit 128+N). Any new protocol mode must register in `termproto::restore`.
+- Restore order is the reverse of setup: pop keyboard flags, clear progress, reset VT palette, leave the alternate screen and raw mode. It runs from `Drop`, the panic hook, and the SIGTERM/SIGHUP/SIGINT path (exit 128+N). Outside the Linux console SIGHUP is taken by a thread that restores and exits (129): it means the terminal emulator is gone, and crossterm's poll then reads end of file forever at full CPU, so the event loop would never see a flag. Any new protocol mode must register in `termproto::restore`.
 
 ## Accessibility notes
 
