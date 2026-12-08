@@ -899,16 +899,44 @@ enum TuiEnd {
     Signal(i32),
 }
 
-/// Registers SIGTERM, SIGHUP and SIGINT so they unwind through the guards
-/// instead of killing the process mid-frame; in raw mode Ctrl-C is a key, so
-/// SIGINT only arrives from `kill`. The value is the signal number, 0 until one comes.
-fn watch_signals() -> io::Result<Arc<AtomicUsize>> {
+/// Registers SIGTERM and SIGINT so they unwind through the guards instead of
+/// killing the process mid-frame; in raw mode Ctrl-C is a key, so SIGINT only
+/// arrives from `kill`. The value is the signal number, 0 until one comes.
+///
+/// SIGHUP depends on where Gantry runs. On the Linux console it is one more
+/// flag, so the console font and palette are put back on the way out. In a
+/// terminal emulator it means the emulator has gone (a screensaver window
+/// stopped by its idle daemon, a kiosk terminal killed), and then the loop
+/// would never see a flag: on a hung-up terminal crossterm's poll reads end of
+/// file forever, at full CPU, and never returns. A thread waits for it
+/// instead, undoes the terminal modes (harmless when nothing is listening)
+/// and exits with 128 + SIGHUP.
+fn watch_signals(mode: ColorMode) -> io::Result<Arc<AtomicUsize>> {
     let signalled = Arc::new(AtomicUsize::new(0));
-    for sig in [
-        signal_hook::consts::SIGTERM,
-        signal_hook::consts::SIGHUP,
-        signal_hook::consts::SIGINT,
-    ] {
+    let mut flagged = vec![signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT];
+    if mode == ColorMode::LinuxVt {
+        flagged.push(signal_hook::consts::SIGHUP);
+    } else {
+        let mut hangup = signal_hook::iterator::Signals::new([signal_hook::consts::SIGHUP])?;
+        std::thread::Builder::new()
+            .name("hangup".into())
+            .spawn(move || {
+                if hangup.forever().next().is_some() {
+                    // Not ratatui::restore: it reports a failure with
+                    // eprintln!, which panics (and aborts) when stderr is
+                    // the dead terminal. Every step here ignores errors.
+                    termproto::restore();
+                    let _ = ratatui::crossterm::terminal::disable_raw_mode();
+                    let _ = ratatui::crossterm::execute!(
+                        io::stdout(),
+                        ratatui::crossterm::terminal::LeaveAlternateScreen,
+                        ratatui::crossterm::cursor::Show
+                    );
+                    std::process::exit(128 + signal_hook::consts::SIGHUP);
+                }
+            })?;
+    }
+    for sig in flagged {
         let value = usize::try_from(sig).unwrap_or(1);
         signal_hook::flag::register_usize(sig, Arc::clone(&signalled), value)?;
     }
@@ -978,12 +1006,12 @@ fn run_saver(
         touches: None,
     });
 
-    let signalled = watch_signals()?;
+    let mode = app.styles.mode;
+    let signalled = watch_signals(mode)?;
     let active = termproto::negotiate(setup.term, setup.overrides, setup.probe_timeout);
     setup
         .reporter
         .emit(Severity::Info, "TERM_PROTOCOLS", &active.summary(), None);
-    let mode = app.styles.mode;
     write_palette(&app)?;
     let (_guard, mut terminal) =
         TuiGuard::enter(mode, &active).inspect_err(|_failed| reset_palette(mode))?;
@@ -1027,7 +1055,7 @@ fn run_tui(
     setup: &TuiSetup<'_>,
 ) -> Result<TuiEnd, AppError> {
     let test = setup.test;
-    let signalled = watch_signals()?;
+    let signalled = watch_signals(app.styles.mode)?;
 
     // Declared before the terminal guard, so it drops (restores) after it.
     let mut _font: Option<FontGuard> = None;
