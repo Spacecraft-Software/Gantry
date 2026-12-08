@@ -464,6 +464,23 @@ pub fn negotiate(env: &TermEnv, overrides: Overrides, deadline: Duration) -> Act
 
 static KEYBOARD_PUSHED: AtomicBool = AtomicBool::new(false);
 static PROGRESS_SHOWN: AtomicBool = AtomicBool::new(false);
+static MOUSE_CAPTURED: AtomicBool = AtomicBool::new(false);
+
+/// Turns on mouse reporting so that moving or clicking the mouse wakes the
+/// screensaver (`saver run`). Any-motion tracking (1003) needs basic
+/// tracking (1000) under it; SGR encoding (1006) is the one form with no
+/// coordinate limit. Call after the alternate screen is entered and only
+/// past [`TermEnv::gate`], so the Linux console never gets it.
+pub fn capture_mouse() {
+    let mut out = io::stdout().lock();
+    if out
+        .write_all(b"\x1b[?1000h\x1b[?1003h\x1b[?1006h")
+        .and_then(|()| out.flush())
+        .is_ok()
+    {
+        MOUSE_CAPTURED.store(true, Ordering::SeqCst);
+    }
+}
 
 /// Pushes kitty keyboard flag 1 (disambiguate escape codes). Call after the
 /// alternate screen is entered; the main and alternate screens keep separate
@@ -499,6 +516,13 @@ pub fn set_busy(busy: bool) {
 /// (§2.3). Safe to call from `Drop`, the panic hook and the signal path:
 /// each mode is cleared once, so a second call does nothing.
 pub fn restore() {
+    // Mouse reporting is set up last (after the keyboard push), so it goes first.
+    if MOUSE_CAPTURED.swap(false, Ordering::SeqCst) {
+        let mut out = io::stdout().lock();
+        let _ = out
+            .write_all(b"\x1b[?1006l\x1b[?1003l\x1b[?1000l")
+            .and_then(|()| out.flush());
+    }
     if KEYBOARD_PUSHED.swap(false, Ordering::SeqCst) {
         let mut out = io::stdout().lock();
         let _ = out.write_all(b"\x1b[<u").and_then(|()| out.flush());

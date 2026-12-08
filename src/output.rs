@@ -190,7 +190,7 @@ impl ErrorCode {
             Self::InvalidArgument => "usage error; fix the invocation, do not retry",
             Self::NotFound => "the named command, session or user does not exist",
             Self::GreetdUnavailable => "GREETD_SOCK is unset or refuses the connection",
-            Self::NotATty => "the greeter needs a terminal on standard input",
+            Self::NotATty => "an interactive command needs a terminal",
         }
     }
 }
