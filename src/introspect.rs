@@ -441,7 +441,7 @@ pub fn describe(report: &RunReport) -> Value {
         "output_formats": ["json", "jsonl", "csv"],
         "mcp_available": false,
         "schema_command": "gantry schema",
-        "context_files": ["CLAUDE.md", "AGENTS.md", "SKILL.md", "CONTRIBUTING.md"],
+        "context_files": ["AGENTS.md", "SKILL.md", "CONTRIBUTING.md"],
         "environment": {
             "profile": report.profile,
             "output_format": report.output_format,
